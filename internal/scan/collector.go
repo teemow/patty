@@ -133,16 +133,8 @@ func (c *collector[H]) results(ctx context.Context, opts Options) []Finding {
 		out = append(out, *f)
 	}
 	if opts.Verify {
-		verify(ctx, c.registry, out)
+		verify(ctx, opts, out)
 	}
 	SortFindings(out)
 	return out
-}
-
-// verify asks each finding's provider whether the credential is still live.
-func verify(ctx context.Context, registry *detect.Registry, findings []Finding) {
-	for i := range findings {
-		v := registry.Verify(ctx, findings[i].Detected())
-		findings[i].Verification = &v
-	}
 }
