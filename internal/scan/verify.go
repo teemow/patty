@@ -7,13 +7,17 @@ import (
 	"github.com/teemow/patty/internal/detect"
 )
 
-// verify asks each finding's provider whether the credential is still live.
-// Within a Run, a credential that several targets hold is asked about once
-// and every target gets the same answer.
+// verify asks each finding's provider whether the credential is still
+// live, and marks the ones it names as canary tokens. Within a Run, a
+// credential that several targets hold is asked about once and every target
+// gets the same answer.
 func verify(ctx context.Context, opts Options, findings []Finding) {
 	for i := range findings {
 		v := opts.verdicts.verify(ctx, opts.providers(), findings[i].Detected())
 		findings[i].Verification = &v
+		if v.Status == detect.StatusCanary {
+			findings[i].Canary = true
+		}
 	}
 }
 

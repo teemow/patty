@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -88,6 +89,30 @@ func TestRunVerifiesEachCredentialOnce(t *testing.T) {
 	for _, r := range results {
 		if f := r.Findings[0]; f.Revocation != RevocationDone || !f.Revoked() {
 			t.Fatalf("%s after revoking: %+v", r.Target, f)
+		}
+	}
+}
+
+// TestRunSendsACanaryOnce checks the case a run's verdicts matter most for:
+// a canary key of an account patty does not know, committed to two
+// repositories, is sent to STS once, so its alert fires once, and both
+// repositories report it as a canary.
+func TestRunSendsACanaryOnce(t *testing.T) {
+	registry, sent := fakeCanarySTS(t)
+	named := awsKeyOf(123456789012)
+	var targets []source.Target
+	for _, name := range []string{"api", "web"} {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "README.md"), "aws_access_key_id = "+named+"\naws_secret_access_key = "+strings.Repeat("Ab1+", 10)+"\n")
+		targets = append(targets, source.Target{Display: name, Dir: dir})
+	}
+	results := Run(context.Background(), targets, RunOptions{Options: Options{Providers: registry, Workers: 1, Verify: true}, Parallel: len(targets)}, nil)
+	if got := sent(); len(got) != 1 || got[0] != named {
+		t.Fatalf("STS was asked %v, want the key once", got)
+	}
+	for _, r := range results {
+		if r.Err != nil || len(r.Findings) != 1 || !r.Findings[0].Canary || r.Findings[0].Verification.Status != detect.StatusCanary {
+			t.Fatalf("%s: %+v", r.Target, r)
 		}
 	}
 }
