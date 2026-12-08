@@ -17,6 +17,8 @@ func TestResolveExclude(t *testing.T) {
 		switch r.URL.Path {
 		case "/users/acme":
 			_, _ = w.Write([]byte(`{"login":"acme","type":"Organization"}`))
+		case "/repos/acme/api":
+			_, _ = w.Write([]byte(`{"full_name":"acme/api","size":1}`))
 		case "/orgs/acme/repos":
 			_, _ = w.Write([]byte(`[{"full_name":"acme/api","size":1},{"full_name":"acme/huge-assets","size":1},{"full_name":"acme/web","size":1}]`))
 		default:
@@ -41,9 +43,14 @@ func TestResolveExclude(t *testing.T) {
 
 	// A repository named on the command line and excluded costs no API call.
 	paths = nil
-	targets, err = Resolve(ctx, client, []string{"acme/huge-assets"}, Options{Exclude: []string{"https://github.com/acme/huge-assets"}})
-	if err != nil || len(targets) != 0 || len(paths) != 0 {
+	targets, err = Resolve(ctx, client, []string{"acme/huge-assets", "acme/api"}, Options{Exclude: []string{"https://github.com/acme/huge-assets"}})
+	if err != nil || len(targets) != 1 || targets[0].Display != "acme/api" || strings.Join(paths, " ") != "/repos/acme/api" {
 		t.Fatalf("named and excluded: targets %v, err %v, API calls %v", targets, err, paths)
+	}
+
+	// Excluding every target is an error, not a scan of nothing that reports clean.
+	if _, err := Resolve(ctx, client, []string{"acme/huge-assets"}, Options{Exclude: []string{"acme/huge-assets"}}); err == nil || !strings.Contains(err.Error(), "nothing to scan") {
+		t.Fatalf("excluding every target must fail, got %v", err)
 	}
 
 	// A typo must not let the repository it meant to keep out back in.

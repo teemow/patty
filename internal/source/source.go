@@ -5,6 +5,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -104,6 +105,11 @@ func Resolve(ctx context.Context, client *github.Client, args []string, opts Opt
 	}
 	if unmatched := excluded.unmatched(); len(unmatched) > 0 {
 		return nil, fmt.Errorf("--exclude %s: not among the repositories to scan", strings.Join(unmatched, ", "))
+	}
+	if len(targets) == 0 && len(args) > 0 {
+		// Only --exclude empties a list of arguments; a scan of nothing
+		// must not report a clean result.
+		return nil, errors.New("--exclude leaves nothing to scan")
 	}
 	return targets, nil
 }
