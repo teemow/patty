@@ -108,13 +108,19 @@ type Post struct {
 	Author string `json:"author,omitempty"`
 	// Date is when the post was written.
 	Date string `json:"date"`
+	// Title is set when the token is in the title of the issue or pull
+	// request rather than its description, now or before the rename
+	// EditedOut names.
+	Title bool `json:"title,omitempty"`
 	// EditedOut is set when the token is no longer in what the post says
-	// now, only in the earlier versions its edit history keeps: it names
-	// the edit that took the token out.
+	// now, only in the earlier versions its edit history keeps, or in an
+	// earlier title its timeline shows: it names the edit or rename that
+	// took the token out.
 	EditedOut *Edit `json:"edited_out,omitempty"`
 }
 
-// Edit is one change to a post's text.
+// Edit is one change to a post's text, or a rename of an issue or pull
+// request.
 type Edit struct {
 	Date   string `json:"date,omitempty"`
 	Editor string `json:"editor,omitempty"`

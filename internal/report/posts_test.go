@@ -77,6 +77,42 @@ func TestTextRendersPostLocations(t *testing.T) {
 	}
 }
 
+func TestTextRendersTitleLocations(t *testing.T) {
+	issue := &scan.Post{Kind: github.PostIssue, Number: 12, URL: "https://github.com/acme/app/issues/12", Author: "jane", Date: "2026-03-01T09:00:00Z", Title: true}
+	pr := &scan.Post{Kind: github.PostPullRequest, Number: 9, URL: "https://github.com/acme/app/pull/9", Author: "bob", Date: "2026-03-03T09:00:00Z", Title: true,
+		EditedOut: &scan.Edit{Date: "2026-03-05T09:00:00Z", Editor: "bob"}}
+	results := []scan.Result{{
+		Target: "acme/app",
+		Findings: []scan.Finding{{Provider: "GitHub", Kind: detectgithub.KindPAT, Fingerprint: "aaaa", Token: "ghp_SECRET", Redacted: "ghp_S…T", ChecksumVerified: true,
+			Locations: []scan.Location{{Repo: "acme/app", ObjectType: "post", Post: issue}, {Repo: "acme/app", ObjectType: "post", Post: pr}}}},
+		Stats: scan.Stats{Posts: 2, Versions: 1},
+	}}
+
+	var buf bytes.Buffer
+	Text(&buf, results, Options{Providers: registry})
+	out := buf.String()
+	for _, want := range []string{
+		"    acme/app  title of issue #12  2026-03-01 jane · https://github.com/acme/app/issues/12\n              in the current title\n",
+		"    acme/app  title of PR #9  2026-03-03 bob · https://github.com/acme/app/pull/9\n              renamed on 2026-03-05 by bob, the old title still shows in the timeline\n",
+		"↳ history  acme/app: in issue titles (a rename leaves the old title in the timeline; only deleting the issue removes it, which takes admin access and, in an organization, its owners allowing issues to be deleted) and in pull request titles (a rename leaves the old title in the timeline, and a pull request cannot be deleted; only GitHub Support can remove it) · notification emails already sent keep theirs\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "edit it out") {
+		t.Fatalf("a title cannot be edited clean:\n%s", out)
+	}
+
+	buf.Reset()
+	if err := JSON(&buf, results, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `"title": true`) {
+		t.Fatalf("missing the title flag in json:\n%s", buf.String())
+	}
+}
+
 func TestPostName(t *testing.T) {
 	for _, tc := range []struct {
 		post scan.Post

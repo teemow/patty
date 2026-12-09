@@ -33,7 +33,7 @@ func TestConversationsLocatesTokensInPostsAndTheirHistory(t *testing.T) {
 	day := func(d int) time.Time { return time.Date(2026, 3, d, 9, 0, 0, 0, time.UTC) }
 	issue := github.Post{
 		Kind: github.PostIssue, Number: 12, URL: "https://github.com/acme/app/issues/12", Author: "jane", Created: day(1),
-		Text: "build fails\n\nexport GITHUB_TOKEN=" + pasted,
+		Title: "build fails", Text: "export GITHUB_TOKEN=" + pasted,
 	}
 	// The token went in with an edit and came out with the next one.
 	comment := github.Post{
@@ -91,6 +91,54 @@ func TestConversationsLocatesTokensInPostsAndTheirHistory(t *testing.T) {
 	}
 	if p := f.Locations[0].Post; p.Kind != github.PostPullRequestComment || p.Number != 7 || p.EditedOut == nil || p.EditedOut.Date != "2026-03-04T09:00:00Z" || p.EditedOut.Editor != "jane" {
 		t.Fatalf("edited out of the comment: %+v %+v", p, p.EditedOut)
+	}
+}
+
+func TestConversationsLocatesTokensInTitles(t *testing.T) {
+	renamed, titled := token("ghp_", pastedRandom), token("gho_", editedRandom)
+	day := func(d int) time.Time { return time.Date(2026, 3, d, 9, 0, 0, 0, time.UTC) }
+	// Renamed away, and still in the description: the title and the text
+	// are two places, cleaned two ways.
+	pr := github.Post{
+		Kind: github.PostPullRequest, Number: 9, URL: "https://github.com/acme/app/pull/9", Author: "bob", Created: day(1),
+		Title: "rotate the key", Titles: []github.Version{{Text: "rotate " + renamed, ReplacedAt: day(2), ReplacedBy: "jane"}},
+		Text: "the old one was " + renamed,
+	}
+	// In the title now, and before the rename that kept it.
+	issue := github.Post{
+		Kind: github.PostIssue, Number: 12, URL: "https://github.com/acme/app/issues/12", Author: "jane", Created: day(3),
+		Title: "leaked " + titled + " again", Titles: []github.Version{{Text: "leaked " + titled, ReplacedAt: day(4), ReplacedBy: "jane"}},
+	}
+
+	res, err := Conversations(context.Background(), "acme/app", posts([][]github.Post{{pr, issue}}, nil), Options{Providers: defaultProviders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Stats.Posts != 2 || res.Stats.Versions != 2 {
+		t.Fatalf("stats %+v", res.Stats)
+	}
+	byKind := map[detect.Kind]Finding{}
+	for _, f := range res.Findings {
+		byKind[f.Kind] = f
+	}
+
+	f := byKind[detectgithub.KindPAT]
+	if len(f.Locations) != 2 {
+		t.Fatalf("renamed token: %+v", f)
+	}
+	if p := f.Locations[0].Post; !p.Title || p.Kind != github.PostPullRequest || p.EditedOut == nil || p.EditedOut.Date != "2026-03-02T09:00:00Z" || p.EditedOut.Editor != "jane" {
+		t.Fatalf("renamed title: %+v %+v", p, p.EditedOut)
+	}
+	if p := f.Locations[1].Post; p.Title || p.URL != pr.URL || p.EditedOut != nil {
+		t.Fatalf("description: %+v", p)
+	}
+
+	f = byKind[detectgithub.KindOAuth]
+	if len(f.Locations) != 1 {
+		t.Fatalf("titled token: %+v", f)
+	}
+	if p := f.Locations[0].Post; !p.Title || p.Kind != github.PostIssue || p.EditedOut != nil {
+		t.Fatalf("current title: %+v", p)
 	}
 }
 

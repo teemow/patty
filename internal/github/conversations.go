@@ -32,8 +32,8 @@ const (
 )
 
 // Post is one text of a repository's conversations, which live on GitHub
-// rather than in git: the title and description of an issue or pull
-// request, a review, or a comment.
+// rather than in git: an issue or pull request with its title, a review, or
+// a comment.
 type Post struct {
 	Kind PostKind
 	// Number is the issue or pull request the post belongs to; 0 for a
@@ -44,8 +44,15 @@ type Post struct {
 	URL     string
 	Author  string
 	Created time.Time
+	// Title is what an issue or pull request is called now; empty for any
+	// other post.
+	Title string
+	// Titles are the earlier titles of an issue or pull request, oldest
+	// first, each with the rename that replaced it: its timeline shows every
+	// one of them.
+	Titles []Version
 	// Text is what the post says now: for an issue or pull request its
-	// title, a blank line and its description.
+	// description.
 	Text string
 	// Versions are the earlier versions of the text its edit history keeps,
 	// oldest first: none for a post nobody edited, or whose history could
@@ -54,15 +61,14 @@ type Post struct {
 
 	id     string // GraphQL node id
 	edited bool   // changed after it was written, so it may have a history
-	body   string // the part of Text the edit history keeps versions of
 }
 
 // Version is an earlier version of a post's text, as its edit history
-// keeps it, with the edit that replaced it.
+// keeps it, or an earlier title, with the edit or rename that replaced it.
 type Version struct {
 	Text string
-	// ReplacedAt and ReplacedBy describe the edit that replaced this
-	// version; zero when the history does not say.
+	// ReplacedAt and ReplacedBy describe the edit or rename that replaced
+	// this version; zero when the history does not say.
 	ReplacedAt time.Time
 	ReplacedBy string
 }
@@ -72,15 +78,16 @@ const perPage = 100
 
 // Conversations reads every post of a repository: issues and pull requests,
 // the comments of their conversations, review comments, commit comments and
-// reviews, each with the earlier versions its edit history keeps. It hands
-// them to fn a page at a time, so a repository with a million comments is
-// never held in memory at once.
+// reviews, each with the earlier versions its edit history keeps, and every
+// issue and pull request with the titles it had before. It hands them to fn
+// a page at a time, so a repository with a million comments is never held
+// in memory at once.
 //
 // Four REST lists, a hundred posts a request, carry everything but the
 // reviews, which REST only lists per pull request and GraphQL lists for a
-// hundred pull requests at once. The edit histories of the posts on a page
-// that changed after they were written come from GraphQL too, one request
-// per page. Both APIs wait out their rate limits the way call does. A list
+// hundred pull requests at once. The edit histories and title changes of
+// the posts on a page that changed after they were written come from
+// GraphQL too, one request per page. Both APIs wait out their rate limits the way call does. A list
 // that fails does not stop the others: the error names every list and
 // history that could not be read completely.
 func (c *Client) Conversations(ctx context.Context, owner, name string, fn func([]Post)) error {
@@ -140,7 +147,7 @@ func restList[T any](ctx context.Context, c *Client, list func(page int, after s
 func restPost(kind PostKind, number int, body, nodeID, url string, user *github.User, created, updated github.Timestamp) Post {
 	return Post{
 		Kind: kind, Number: number, URL: url, Author: user.GetLogin(), Created: created.Time,
-		Text: body, body: body, id: nodeID, edited: updated.After(created.Time),
+		Text: body, id: nodeID, edited: updated.After(created.Time),
 	}
 }
 
@@ -156,7 +163,7 @@ func (c *Client) issues(ctx context.Context, owner, name string, fn func([]Post)
 			kind = PostPullRequest
 		}
 		p := restPost(kind, i.GetNumber(), i.GetBody(), i.GetNodeID(), i.GetHTMLURL(), i.User, i.GetCreatedAt(), i.GetUpdatedAt())
-		p.Text = i.GetTitle() + "\n\n" + i.GetBody()
+		p.Title = i.GetTitle()
 		return p
 	}, fn)
 }
@@ -205,6 +212,33 @@ type pageInfo struct {
 	EndCursor   string `json:"endCursor"`
 }
 
+// connection is one page of a GraphQL list.
+type connection[T any] struct {
+	PageInfo pageInfo `json:"pageInfo"`
+	Nodes    []T      `json:"nodes"`
+}
+
+// rest reads the pages of a node's list that follow first. query takes the
+// node's $id and an $after cursor and selects the list as page.
+func rest[T any](ctx context.Context, c *Client, query, id string, first connection[T]) ([]T, error) {
+	nodes, page := first.Nodes, first.PageInfo
+	for page.HasNextPage {
+		data, err := graphQL[struct {
+			Node *struct {
+				Page connection[T] `json:"page"`
+			} `json:"node"`
+		}](ctx, c, query, map[string]any{"id": id, "after": page.EndCursor})
+		if err != nil {
+			return nil, err
+		}
+		if data.Node == nil {
+			break
+		}
+		nodes, page = append(nodes, data.Node.Page.Nodes...), data.Node.Page.PageInfo
+	}
+	return nodes, nil
+}
+
 // actor is the author or editor of a post; null for a deleted account.
 type actor struct {
 	Login string `json:"login"`
@@ -241,19 +275,16 @@ const reviewsQuery = `query($owner: String!, $name: String!, $after: String) {
 }` + reviewsFragment
 
 const moreReviewsQuery = `query($id: ID!, $after: String) {
-  node(id: $id) { ... on PullRequest { reviews(first: 100, after: $after) { ...reviews } } }
+  node(id: $id) { ... on PullRequest { page: reviews(first: 100, after: $after) { ...reviews } } }
 }` + reviewsFragment
 
-type reviewConnection struct {
-	PageInfo pageInfo `json:"pageInfo"`
-	Nodes    []struct {
-		ID           string     `json:"id"`
-		URL          string     `json:"url"`
-		Body         string     `json:"body"`
-		CreatedAt    time.Time  `json:"createdAt"`
-		LastEditedAt *time.Time `json:"lastEditedAt"`
-		Author       *actor     `json:"author"`
-	} `json:"nodes"`
+type review struct {
+	ID           string     `json:"id"`
+	URL          string     `json:"url"`
+	Body         string     `json:"body"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	LastEditedAt *time.Time `json:"lastEditedAt"`
+	Author       *actor     `json:"author"`
 }
 
 type pullRequestPage struct {
@@ -261,9 +292,9 @@ type pullRequestPage struct {
 		PullRequests struct {
 			PageInfo pageInfo `json:"pageInfo"`
 			Nodes    []struct {
-				ID      string           `json:"id"`
-				Number  int              `json:"number"`
-				Reviews reviewConnection `json:"reviews"`
+				ID      string             `json:"id"`
+				Number  int                `json:"number"`
+				Reviews connection[review] `json:"reviews"`
 			} `json:"nodes"`
 		} `json:"pullRequests"`
 	} `json:"repository"`
@@ -285,16 +316,11 @@ func (c *Client) reviews(ctx context.Context, owner, name string, fn func([]Post
 		}
 		var posts []Post
 		for _, pr := range data.Repository.PullRequests.Nodes {
-			reviews := pr.Reviews
-			for {
-				posts = appendReviews(posts, pr.Number, reviews)
-				if !reviews.PageInfo.HasNextPage {
-					break
-				}
-				if reviews, err = c.moreReviews(ctx, pr.ID, reviews.PageInfo.EndCursor); err != nil {
-					return err
-				}
+			reviews, err := rest(ctx, c, moreReviewsQuery, pr.ID, pr.Reviews)
+			if err != nil {
+				return err
 			}
+			posts = appendReviews(posts, pr.Number, reviews)
 		}
 		fn(posts)
 		next := data.Repository.PullRequests.PageInfo
@@ -305,26 +331,14 @@ func (c *Client) reviews(ctx context.Context, owner, name string, fn func([]Post
 	}
 }
 
-func (c *Client) moreReviews(ctx context.Context, id, after string) (reviewConnection, error) {
-	data, err := graphQL[struct {
-		Node *struct {
-			Reviews reviewConnection `json:"reviews"`
-		} `json:"node"`
-	}](ctx, c, moreReviewsQuery, map[string]any{"id": id, "after": after})
-	if err != nil || data.Node == nil {
-		return reviewConnection{}, err
-	}
-	return data.Node.Reviews, nil
-}
-
-func appendReviews(posts []Post, number int, reviews reviewConnection) []Post {
-	for _, r := range reviews.Nodes {
+func appendReviews(posts []Post, number int, reviews []review) []Post {
+	for _, r := range reviews {
 		if r.Body == "" && r.LastEditedAt == nil {
 			continue
 		}
 		posts = append(posts, Post{
 			Kind: PostReview, Number: number, URL: r.URL, Author: r.Author.login(), Created: r.CreatedAt,
-			Text: r.Body, body: r.Body, id: r.ID, edited: r.LastEditedAt != nil,
+			Text: r.Body, id: r.ID, edited: r.LastEditedAt != nil,
 		})
 	}
 	return posts
@@ -336,13 +350,36 @@ fragment edits on UserContentEditConnection {
   nodes { editedAt deletedAt editor { login } diff }
 }`
 
+// renamesFragments select the title changes in the timeline of an issue
+// and of a pull request: two types of list with the same fields.
+const renamesFragments = `
+fragment issueRenames on IssueTimelineItemsConnection {` + renamesSelection + `}
+fragment pullRequestRenames on PullRequestTimelineItemsConnection {` + renamesSelection + `}`
+
+const renamesSelection = `
+  pageInfo { hasNextPage endCursor }
+  nodes { ... on RenamedTitleEvent { createdAt actor { login } previousTitle } }
+`
+
 const historiesQuery = `query($ids: [ID!]!) {
-  nodes(ids: $ids) { id ... on Comment { userContentEdits(first: 100) { ...edits } } }
+  nodes(ids: $ids) {
+    id
+    ... on Comment { userContentEdits(first: 100) { ...edits } }
+    ... on Issue { renames: timelineItems(first: 100, itemTypes: [RENAMED_TITLE_EVENT]) { ...issueRenames } }
+    ... on PullRequest { renames: timelineItems(first: 100, itemTypes: [RENAMED_TITLE_EVENT]) { ...pullRequestRenames } }
+  }
+}` + editsFragment + renamesFragments
+
+const moreEditsQuery = `query($id: ID!, $after: String) {
+  node(id: $id) { ... on Comment { page: userContentEdits(first: 100, after: $after) { ...edits } } }
 }` + editsFragment
 
-const moreHistoryQuery = `query($id: ID!, $after: String) {
-  node(id: $id) { ... on Comment { userContentEdits(first: 100, after: $after) { ...edits } } }
-}` + editsFragment
+const moreRenamesQuery = `query($id: ID!, $after: String) {
+  node(id: $id) {
+    ... on Issue { page: timelineItems(first: 100, after: $after, itemTypes: [RENAMED_TITLE_EVENT]) { ...issueRenames } }
+    ... on PullRequest { page: timelineItems(first: 100, after: $after, itemTypes: [RENAMED_TITLE_EVENT]) { ...pullRequestRenames } }
+  }
+}` + renamesFragments
 
 // edit is one entry of a post's edit history. Despite its name, diff holds
 // the whole text as it stood after the edit; it is null once someone
@@ -354,14 +391,25 @@ type edit struct {
 	Diff      *string    `json:"diff"`
 }
 
-type editConnection struct {
-	PageInfo pageInfo `json:"pageInfo"`
-	Nodes    []edit   `json:"nodes"`
+// rename is a title change in the timeline of an issue or pull request.
+type rename struct {
+	CreatedAt     time.Time `json:"createdAt"`
+	Actor         *actor    `json:"actor"`
+	PreviousTitle string    `json:"previousTitle"`
 }
 
-// histories reads the edit history of every post on the page that changed
-// after it was written, a hundred posts a request, and fills in their
-// Versions.
+// history is what GraphQL keeps of a post beyond what it says now: the
+// first page of its edit history and, for an issue or pull request, of its
+// title changes.
+type history struct {
+	ID      string              `json:"id"`
+	Edits   *connection[edit]   `json:"userContentEdits"`
+	Renames *connection[rename] `json:"renames"`
+}
+
+// histories reads the edit history and title changes of every post on the
+// page that changed after it was written, a hundred posts a request, and
+// fills in their Versions and Titles.
 func (c *Client) histories(ctx context.Context, posts []Post) error {
 	index := map[string]int{}
 	var ids []string
@@ -375,47 +423,54 @@ func (c *Client) histories(ctx context.Context, posts []Post) error {
 		batch := ids[:min(len(ids), perPage)]
 		ids = ids[len(batch):]
 		data, err := graphQL[struct {
-			Nodes []*struct {
-				ID    string          `json:"id"`
-				Edits *editConnection `json:"userContentEdits"`
-			} `json:"nodes"`
+			Nodes []*history `json:"nodes"`
 		}](ctx, c, historiesQuery, map[string]any{"ids": batch})
 		if err != nil {
 			return fmt.Errorf("reading edit histories: %w", err)
 		}
-		for _, node := range data.Nodes {
-			if node == nil || node.Edits == nil || len(node.Edits.Nodes) == 0 {
+		for _, h := range data.Nodes {
+			if h == nil {
 				continue
 			}
-			edits, err := c.allEdits(ctx, node.ID, *node.Edits)
-			if err != nil {
+			if err := c.fill(ctx, &posts[index[h.ID]], h); err != nil {
 				return fmt.Errorf("reading edit histories: %w", err)
 			}
-			p := &posts[index[node.ID]]
-			p.Versions = versions(edits, p.body)
 		}
 	}
 	return nil
 }
 
-// allEdits pages through an edit history longer than a hundred edits.
-func (c *Client) allEdits(ctx context.Context, id string, first editConnection) ([]edit, error) {
-	edits, page := first.Nodes, first.PageInfo
-	for page.HasNextPage {
-		data, err := graphQL[struct {
-			Node *struct {
-				Edits editConnection `json:"userContentEdits"`
-			} `json:"node"`
-		}](ctx, c, moreHistoryQuery, map[string]any{"id": id, "after": page.EndCursor})
+// fill sets a post's earlier versions and titles from its history, reading
+// whatever did not fit on the first page.
+func (c *Client) fill(ctx context.Context, p *Post, h *history) error {
+	if h.Edits != nil && len(h.Edits.Nodes) > 0 {
+		edits, err := rest(ctx, c, moreEditsQuery, h.ID, *h.Edits)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if data.Node == nil {
-			break
-		}
-		edits, page = append(edits, data.Node.Edits.Nodes...), data.Node.Edits.PageInfo
+		p.Versions = versions(edits, p.Text)
 	}
-	return edits, nil
+	if h.Renames != nil && len(h.Renames.Nodes) > 0 {
+		renames, err := rest(ctx, c, moreRenamesQuery, h.ID, *h.Renames)
+		if err != nil {
+			return err
+		}
+		p.Titles = titles(renames)
+	}
+	return nil
+}
+
+// titles turns the title changes of an issue or pull request, oldest first
+// as its timeline lists them, into its earlier titles, each with the rename
+// that replaced it.
+func titles(renames []rename) []Version {
+	var out []Version
+	for _, r := range renames {
+		if r.PreviousTitle != "" {
+			out = append(out, Version{Text: r.PreviousTitle, ReplacedAt: r.CreatedAt, ReplacedBy: r.Actor.login()})
+		}
+	}
+	return out
 }
 
 // versions turns an edit history, newest edit first as GitHub lists it,

@@ -183,6 +183,8 @@ func location(p printer, l scan.Location, o Options, onDisk bool) {
 // an object without a path, or a post.
 func where(l scan.Location) string {
 	switch {
+	case l.Post != nil && l.Post.Title:
+		return "title of " + postName(*l.Post)
 	case l.Post != nil:
 		return postName(*l.Post)
 	case l.ObjectType == "commit":
@@ -337,58 +339,26 @@ func unlocksAdvice(unlocks []scan.Unlock, none string) string {
 // historyAdvice summarises, per repository, how a token can be removed from
 // history and who has to do it.
 func historyAdvice(locs []scan.Location) string {
-	type state struct{ branches, pulls, orphaned, posts, edited bool }
-	states := map[string]*state{}
+	states := map[string]*historyState{}
 	var repos []string
 	for _, l := range locs {
 		st, ok := states[l.Repo]
 		if !ok {
-			st = &state{}
+			st = &historyState{}
 			states[l.Repo] = st
 			repos = append(repos, l.Repo)
 		}
-		switch {
-		case l.Post != nil && l.Post.EditedOut != nil:
-			st.edited = true
-		case l.Post != nil:
-			st.posts = true
-		case l.Commit == nil:
-		case l.Orphaned:
-			st.orphaned = true
-		default:
-			g := groupRefs(l.Refs)
-			if len(g.branches) > 0 || len(g.tags) > 0 || len(g.other) > 0 {
-				st.branches = true
-			} else {
-				st.pulls = true
-			}
-		}
+		st.add(l)
 	}
 	var parts []string
 	var git, posts bool
 	for _, repo := range repos {
 		st := states[repo]
-		var how []string
-		if st.branches {
-			how = append(how, "in branch history (rewrite with git filter-repo, then force-push)")
-		}
-		if st.pulls {
-			how = append(how, "only in pull request refs (GitHub Support has to purge those)")
-		}
-		if st.orphaned {
-			how = append(how, "in orphaned commits GitHub still serves by SHA (GitHub Support can purge them)")
-		}
-		if st.posts {
-			how = append(how, "in issues, pull requests or comments (edit it out, then delete every version that holds it from the post's edit history)")
-		}
-		if st.edited {
-			how = append(how, "in the edit history of issues, pull requests or comments (delete every version that holds it; the author or anyone with write access can)")
-		}
-		git = git || st.branches || st.pulls || st.orphaned
-		posts = posts || st.posts || st.edited
-		if len(how) > 0 {
+		if how := st.how(); len(how) > 0 {
 			parts = append(parts, repo+": "+strings.Join(how, " and "))
 		}
+		git = git || st.branches || st.pulls || st.orphaned
+		posts = posts || st.posts || st.edited || st.issueTitles || st.pullTitles
 	}
 	if len(parts) == 0 {
 		return ""
@@ -400,6 +370,87 @@ func historyAdvice(locs []scan.Location) string {
 		parts = append(parts, "notification emails already sent keep theirs")
 	}
 	return strings.Join(parts, " · ")
+}
+
+// historyState is where in one repository's history a token is.
+type historyState struct {
+	branches, pulls, orphaned bool
+	posts, edited             bool
+	issueTitles, pullTitles   bool
+}
+
+func (st *historyState) add(l scan.Location) {
+	switch p := l.Post; {
+	case p != nil && p.Title && p.Kind == github.PostPullRequest:
+		st.pullTitles = true
+	case p != nil && p.Title:
+		st.issueTitles = true
+	case p != nil && p.EditedOut != nil:
+		st.edited = true
+	case p != nil:
+		st.posts = true
+	case l.Commit == nil:
+	case l.Orphaned:
+		st.orphaned = true
+	default:
+		g := groupRefs(l.Refs)
+		if len(g.branches) > 0 || len(g.tags) > 0 || len(g.other) > 0 {
+			st.branches = true
+		} else {
+			st.pulls = true
+		}
+	}
+}
+
+// how says what removing the token takes in each place it is. A title is
+// never cleaned by a rename: the timeline keeps the old one.
+func (st *historyState) how() []string {
+	var how []string
+	if st.branches {
+		how = append(how, "in branch history (rewrite with git filter-repo, then force-push)")
+	}
+	if st.pulls {
+		how = append(how, "only in pull request refs (GitHub Support has to purge those)")
+	}
+	if st.orphaned {
+		how = append(how, "in orphaned commits GitHub still serves by SHA (GitHub Support can purge them)")
+	}
+	if st.posts {
+		how = append(how, "in issues, pull requests or comments (edit it out, then delete every version that holds it from the post's edit history)")
+	}
+	if st.edited {
+		how = append(how, "in the edit history of issues, pull requests or comments (delete every version that holds it; the author or anyone with write access can)")
+	}
+	if st.issueTitles {
+		how = append(how, "in issue titles (a rename leaves the old title in the timeline; only deleting the issue removes it, which takes admin access and, in an organization, its owners allowing issues to be deleted)")
+	}
+	if st.pullTitles {
+		how = append(how, "in pull request titles (a rename leaves the old title in the timeline, and a pull request cannot be deleted; only GitHub Support can remove it)")
+	}
+	return how
+}
+
+// postReachability says whether a token is in what a post says now, or
+// only in what GitHub keeps of it: the edit history of its text, or the
+// timeline that shows every title it had.
+func postReachability(p scan.Post, o Options) string {
+	switch {
+	case p.EditedOut == nil && p.Title:
+		return "in the current title"
+	case p.EditedOut == nil:
+		return "in the post's current text"
+	}
+	s, still := "edited out", "still in the post's edit history"
+	if p.Title {
+		s, still = "renamed", "the old title still shows in the timeline"
+	}
+	if p.EditedOut.Date != "" {
+		s += " on " + day(p.EditedOut.Date)
+	}
+	if p.EditedOut.Editor != "" {
+		s += " by " + p.EditedOut.Editor
+	}
+	return o.paint(yellow, s+", "+still)
 }
 
 // fileTargets names the targets that were scanned as files on disk, with
@@ -419,17 +470,7 @@ func fileTargets(results []scan.Result) map[string]bool {
 // means the working tree. onDisk is true for a target that is no repository.
 func reachability(l scan.Location, o Options, onDisk bool) string {
 	if p := l.Post; p != nil {
-		if p.EditedOut == nil {
-			return "in the post's current text"
-		}
-		s := "edited out"
-		if p.EditedOut.Date != "" {
-			s += " on " + day(p.EditedOut.Date)
-		}
-		if p.EditedOut.Editor != "" {
-			s += " by " + p.EditedOut.Editor
-		}
-		return o.paint(yellow, s+", still in the post's edit history")
+		return postReachability(*p, o)
 	}
 	if l.ObjectType == "file" {
 		if onDisk {
