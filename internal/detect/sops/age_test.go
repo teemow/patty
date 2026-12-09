@@ -24,9 +24,12 @@ func identity(t *testing.T) *age.X25519Identity {
 
 // corrupt replaces the last character of an identity with another one of
 // the alphabet, which breaks the Bech32 checksum.
-func corrupt(s string) string {
+func corrupt(s string) string { return corruptIn(s, bech32Upper) }
+
+// corruptIn replaces the last character of s with another from alphabet.
+func corruptIn(s, alphabet string) string {
 	last := s[len(s)-1]
-	for _, c := range bech32Upper {
+	for _, c := range alphabet {
 		if byte(c) != last {
 			return s[:len(s)-1] + string(c)
 		}
@@ -37,7 +40,7 @@ func corrupt(s string) string {
 func TestFindAgeIdentity(t *testing.T) {
 	id := identity(t)
 	secret := id.String()
-	if len(secret) != ageLen || !strings.HasPrefix(secret, agePrefix) {
+	if len(secret) != len(classicAge.identityPrefix)+ageBodyLen || !strings.HasPrefix(secret, classicAge.identityPrefix) {
 		t.Fatalf("age changed its identity format: %d characters", len(secret))
 	}
 	content := []byte("# created: 2026-01-01T00:00:00Z\n# public key: " + id.Recipient().String() + "\n" + secret + "\n")
@@ -75,7 +78,7 @@ func TestFindAgeRejectsWrongShape(t *testing.T) {
 		"leading alnum":   "X" + secret,
 		"lower case":      strings.ToLower(secret),
 		"non-bech32 body": secret[:20] + "B" + secret[21:], // B is not in the alphabet
-		"prefix only":     agePrefix,
+		"prefix only":     classicAge.identityPrefix,
 		"recipient only":  identity(t).Recipient().String(),
 		"empty":           "",
 	}
@@ -91,6 +94,67 @@ func TestFindSeveralIdentities(t *testing.T) {
 	got := find([]byte(a.String() + "\n" + b.String() + "\n" + a.String()))
 	if len(got) != 3 || got[0].Value != a.String() || got[1].Value != b.String() || got[2].Value != a.String() {
 		t.Fatalf("want three identities in order, got %+v", got)
+	}
+}
+
+func hybridIdentity(t *testing.T) *age.HybridIdentity {
+	t.Helper()
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestFindHybridAgeIdentity(t *testing.T) {
+	id := hybridIdentity(t)
+	secret, recipient := id.String(), id.Recipient().String()
+	if len(secret) != len(hybridAge.identityPrefix)+ageBodyLen || !strings.HasPrefix(secret, hybridAge.identityPrefix) {
+		t.Fatalf("age changed its post-quantum identity format: %d characters", len(secret))
+	}
+	content := []byte("# created: 2026-01-01T00:00:00Z\n# public key: " + recipient + "\n" + secret + "\n")
+	got := find(content)
+	if len(got) != 1 {
+		t.Fatalf("want 1 token, got %d", len(got))
+	}
+	tok := got[0]
+	if tok.Kind != KindAge || tok.Value != secret || !tok.ChecksumVerified || tok.Offset != strings.Index(string(content), secret) {
+		t.Fatalf("unexpected token %+v", tok)
+	}
+	if want := "recipient " + recipient[:40] + "…" + recipient[len(recipient)-24:] + " (post-quantum)"; tok.Attribution != want {
+		t.Fatalf("attribution %q, want %q", tok.Attribution, want)
+	}
+	if r, ok := Recipient(secret); !ok || r != recipient {
+		t.Fatalf("Recipient = %.40q…, %v", r, ok)
+	}
+}
+
+func TestFindHybridAgeRejectsBadChecksumAndShape(t *testing.T) {
+	secret := hybridIdentity(t).String()
+	cases := map[string]string{
+		"bad checksum":   corrupt(secret),
+		"truncated":      secret[:len(secret)-1],
+		"trailing alnum": secret + "Q",
+		"lower case":     strings.ToLower(secret),
+		"prefix only":    hybridAge.identityPrefix,
+		// A classic body behind the post-quantum prefix fails the checksum.
+		"classic body": hybridAge.identityPrefix + identity(t).String()[len(classicAge.identityPrefix):],
+	}
+	for name, c := range cases {
+		if got := find([]byte(c)); len(got) != 0 {
+			t.Errorf("%s: want no token, got %+v", name, got)
+		}
+	}
+}
+
+func TestFindClassicAndHybridIdentities(t *testing.T) {
+	classic, hybrid := identity(t).String(), hybridIdentity(t).String()
+	got := find([]byte("SOPS_AGE_KEY=" + classic + "\nSOPS_AGE_KEY=" + hybrid + "\n"))
+	if len(got) != 2 || got[0].Value != classic || got[1].Value != hybrid {
+		t.Fatalf("want both identities, got %+v", got)
+	}
+	if strings.Contains(got[0].Attribution, "post-quantum") || !strings.Contains(got[1].Attribution, "post-quantum") {
+		t.Fatalf("attributions %q, %q", got[0].Attribution, got[1].Attribution)
 	}
 }
 

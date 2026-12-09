@@ -4,14 +4,10 @@ import (
 	"bytes"
 	"strings"
 
-	"filippo.io/age"
-
 	"github.com/teemow/patty/internal/detect"
 )
 
 const (
-	recipientPrefix  = "age1"
-	recipientBodyLen = 58
 	// bech32Lower is the alphabet of a recipient, which age writes in lower case.
 	bech32Lower = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 	// fingerprintLen is the hex length of a version 4 PGP fingerprint, the
@@ -74,27 +70,23 @@ func sopsMaterial(content []byte) bool {
 		(bytes.Contains(content, []byte("sops:")) && (bytes.Contains(content, []byte("age:")) || bytes.Contains(content, []byte("pgp:"))))
 }
 
-// recipients appends every age1… public key in content whose checksum holds.
+// recipients appends every age recipient in content whose checksum holds.
 func recipients(ids []string, content []byte) []string {
-	needle := []byte(recipientPrefix)
-	for idx := 0; ; {
-		i := bytes.Index(content[idx:], needle)
-		if i < 0 {
-			return ids
-		}
-		start := idx + i
-		idx = start + len(needle)
-		end := start + len(recipientPrefix) + recipientBodyLen
-		if end > len(content) || (start > 0 && detect.IsAlnum(content[start-1])) || detect.AlnumAt(content, end) {
-			continue
-		}
-		if !detect.All(content[start+len(recipientPrefix):end], isBech32Lower) {
-			continue
-		}
-		if _, err := age.ParseX25519Recipient(string(content[start:end])); err == nil {
-			ids = appendUnique(ids, string(content[start:end]))
+	for _, f := range ageFormats {
+		needle := []byte(f.recipientPrefix)
+		for idx := 0; ; {
+			i := bytes.Index(content[idx:], needle)
+			if i < 0 {
+				break
+			}
+			start := idx + i
+			idx = start + len(needle)
+			if r, ok := bech32At(content, start, f.recipientPrefix, f.recipientBodyLen, isBech32Lower); ok && f.parseRecipient(r) == nil {
+				ids = appendUnique(ids, r)
+			}
 		}
 	}
+	return ids
 }
 
 // fingerprints appends every run of exactly forty hexadecimal characters

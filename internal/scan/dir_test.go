@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"filippo.io/age"
+
 	"github.com/teemow/patty/internal/detect/github"
 	"github.com/teemow/patty/internal/detect/sops"
 	"github.com/teemow/patty/internal/source"
@@ -112,6 +114,30 @@ func TestDirCorrelatesIdentitiesWithSopsRecipients(t *testing.T) {
 		t.Fatalf("locations: %+v", f.Locations)
 	}
 	want := []Unlock{{Repo: "fixture", Path: ".sops.yaml"}, {Repo: "fixture", Path: "secrets/db.sops.yaml"}}
+	if !reflect.DeepEqual(f.Unlocks, want) {
+		t.Fatalf("unlocks %+v, want %+v", f.Unlocks, want)
+	}
+}
+
+func TestDirCorrelatesPostQuantumIdentities(t *testing.T) {
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := id.Recipient().String()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "keys.txt"), "# public key: "+r+"\n"+id.String()+"\n")
+	write(t, filepath.Join(dir, ".sops.yaml"), "creation_rules:\n  - age: "+r+"\n")
+	write(t, filepath.Join(dir, "db.enc.yaml"), "password: ENC[AES256_GCM,data:abc,iv:def,tag:ghi,type:str]\nsops:\n    age:\n        - recipient: "+r+"\n          enc: irrelevant\n    version: 3.11.0\n")
+	res := runLocal(t, source.Target{Display: "fixture", Dir: dir})[0]
+	if len(res.Findings) != 1 {
+		t.Fatalf("%d findings", len(res.Findings))
+	}
+	f := res.Findings[0]
+	if f.Kind != sops.KindAge || !strings.HasSuffix(f.Attribution, "(post-quantum)") {
+		t.Fatalf("finding: %+v", f)
+	}
+	want := []Unlock{{Repo: "fixture", Path: ".sops.yaml"}, {Repo: "fixture", Path: "db.enc.yaml"}}
 	if !reflect.DeepEqual(f.Unlocks, want) {
 		t.Fatalf("unlocks %+v, want %+v", f.Unlocks, want)
 	}

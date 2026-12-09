@@ -76,13 +76,15 @@ func Fingerprint(value string) string {
 func Redact(value string) string {
 	if strings.HasPrefix(value, "http") {
 		if i := strings.LastIndexByte(value, '/'); i > 0 {
-			return value[:i+1] + redactMiddle(value[i+1:], 2, 4)
+			return value[:i+1] + Elide(value[i+1:], 2, 4)
 		}
 	}
-	return redactMiddle(value, 8, 4)
+	return Elide(value, 8, 4)
 }
 
-func redactMiddle(value string, keepHead, keepTail int) string {
+// Elide replaces the middle of value with "…", keeping keepHead bytes at
+// the start and keepTail at the end.
+func Elide(value string, keepHead, keepTail int) string {
 	if len(value) <= keepHead+keepTail+1 {
 		return value
 	}
