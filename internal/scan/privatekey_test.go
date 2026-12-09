@@ -178,6 +178,91 @@ func TestRepoIgnoresReclassifiedKinds(t *testing.T) {
 	}
 }
 
+// TestRepoReclassifiesPEMKeysBySSHName covers a PEM key at a path that
+// says nothing about it: it is an SSH key once an authorized_keys file or
+// a committer's GitHub account names its public half, and stays a TLS key
+// when only a certificate or a PUBLIC KEY block does.
+func TestRepoReclassifiesPEMKeysBySSHName(t *testing.T) {
+	ctx := context.Background()
+	ci, published, served, signed, alone := genECDSA(t), genECDSA(t), genECDSA(t), genECDSA(t), genECDSA(t)
+	dir := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(dir, "deploy"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(dir, "tls"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(dir, "release"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(dir, "keys", ".ssh"), 0o755))
+	git(t, dir, "init", "-q", "-b", "main")
+	write(t, filepath.Join(dir, "deploy", "ci.pem"), pkcs8PEM(t, ci))
+	write(t, filepath.Join(dir, "authorized_keys"), authorized(t, ci.Public())+" deploy@ci\n")
+	write(t, filepath.Join(dir, "deploy", "bot.pem"), sec1PEM(t, published))
+	write(t, filepath.Join(dir, "tls", "server.pem"), pkcs8PEM(t, served))
+	write(t, filepath.Join(dir, "tls", "server.crt"), certPEM(t, served, "www.example.com"))
+	write(t, filepath.Join(dir, "release", "signing.pem"), pkcs8PEM(t, signed))
+	write(t, filepath.Join(dir, "release", "signing.pub"), pkixPEM(t, signed.Public()))
+	write(t, filepath.Join(dir, "keys", ".ssh", "backup"), pkcs8PEM(t, alone))
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "add keys", "--author=Octo Cat <12345+octocat@users.noreply.github.com>")
+	repo, err := gitrepo.Open(ctx, dir)
+	must(t, err)
+	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/octocat.keys" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(authorized(t, published.Public()) + "\n"))
+	}))
+	t.Cleanup(keys.Close)
+	provider := privatekey.New()
+	provider.KeysURL, provider.Client, provider.MetaURL = keys.URL+"/", keys.Client(), ""
+
+	res, err := linked(scanRepo(ctx, "fixture", repo, Remote{}, Options{Workers: 1, Providers: detect.NewRegistry(provider)}))
+	must(t, err)
+	if len(res.Findings) != 5 {
+		t.Fatalf("want five keys, got %+v", res.Findings)
+	}
+
+	deploy := findByToken(t, res.Findings, spkiOf(t, ci.Public()))
+	if want := []Unlock{{Repo: "fixture", Path: "authorized_keys", Detail: "ssh public key, comment deploy@ci"}}; deploy.Kind != privatekey.KindSSH || !reflect.DeepEqual(deploy.Unlocks, want) {
+		t.Fatalf("a PEM key authorized_keys lists is an SSH key matching that file: %+v", deploy)
+	}
+	bot := findByToken(t, res.Findings, spkiOf(t, published.Public()))
+	if bot.Kind != privatekey.KindSSH || bot.Attribution != "ECDSA P-256, unencrypted; matches octocat's GitHub SSH key" {
+		t.Fatalf("a PEM key a committer publishes on GitHub is an SSH key: %+v", bot)
+	}
+	server := findByToken(t, res.Findings, spkiOf(t, served.Public()))
+	if server.Kind != privatekey.KindTLS || len(server.Unlocks) != 1 || server.Unlocks[0].Path != "tls/server.crt" {
+		t.Fatalf("a PEM key its certificate names stays a TLS key: %+v", server)
+	}
+	signing := findByToken(t, res.Findings, spkiOf(t, signed.Public()))
+	if want := []Unlock{{Repo: "fixture", Path: "release/signing.pub", Detail: "public key (ECDSA P-256)"}}; signing.Kind != privatekey.KindTLS || !reflect.DeepEqual(signing.Unlocks, want) {
+		t.Fatalf("a PEM key a PUBLIC KEY block names stays a TLS key: %+v", signing)
+	}
+	backup := findByToken(t, res.Findings, spkiOf(t, alone.Public()))
+	if backup.Kind != privatekey.KindSSH || backup.Unlocks != nil {
+		t.Fatalf("a PEM key under .ssh/ is an SSH key: %+v", backup)
+	}
+}
+
+// TestRepoClassifiesPEMKeyByPathAlone is a repository whose only key
+// lives under .ssh/ and nothing else names it or anyone who committed:
+// where it lives still makes it an SSH key.
+func TestRepoClassifiesPEMKeyByPathAlone(t *testing.T) {
+	ctx := context.Background()
+	key := genECDSA(t)
+	dir := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(dir, "home", ".ssh"), 0o755))
+	git(t, dir, "init", "-q", "-b", "main")
+	write(t, filepath.Join(dir, "home", ".ssh", "id_ecdsa"), sec1PEM(t, key))
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "add key")
+	repo, err := gitrepo.Open(ctx, dir)
+	must(t, err)
+	res, err := scanRepo(ctx, "fixture", repo, Remote{}, Options{Workers: 1, Providers: defaultProviders})
+	must(t, err)
+	if len(res.Findings) != 1 || res.Findings[0].Kind != privatekey.KindSSH {
+		t.Fatalf("want one SSH key, got %+v", res.Findings)
+	}
+}
+
 func TestNoreplyLoginsAndCommitters(t *testing.T) {
 	commit := "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor Octo Cat <12345+octocat@users.noreply.github.com> 1700000000 +0000\ncommitter Hu Bot <hubot@users.noreply.github.com> 1700000000 +0000\n\nauthor Someone <mention@users.noreply.github.com> in the message\n"
 	if got := noreplyLogins([]byte(commit)); !reflect.DeepEqual(got, []string{"octocat", "hubot"}) {

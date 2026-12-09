@@ -14,10 +14,11 @@
 // unencrypted SSH key is offered to github.com once, which says whether
 // any account or deploy key still accepts it.
 //
-// The key material itself is kept only for that one verification and is
-// never shown, fingerprinted or written to the JSON; every key is named by
-// the fingerprint of its public half, or, for encrypted material whose
-// public half cannot be derived, by a hash of the block.
+// The key material itself is kept only to read its public half again and
+// for that one verification, and is never shown, fingerprinted or written
+// to the JSON; every key is named by the fingerprint of its public half,
+// or, for encrypted material whose public half cannot be derived, by a
+// hash of the block.
 package privatekey
 
 import (

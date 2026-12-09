@@ -109,9 +109,14 @@ func TestObservePublicKeysAndPolicies(t *testing.T) {
 		}
 	}
 	// The OpenSSH form of the same key, in a .pub written by ssh-keygen,
-	// names a PEM key too: both forms are looked up, the PEM key by SPKI.
-	if pemKey, sshPub := one(t, pkcs8(t, key)), New().Observe([]byte(authorizedLine(t, key.Public(), ""))); len(sshPub) != 1 || sshPub[0].ID == pemKey.Value {
+	// names a PEM key too: the line is seen under the OpenSSH fingerprint,
+	// the PEM key is named by SPKI and known by both.
+	pemKey, sshPub := one(t, pkcs8(t, key)), New().Observe([]byte(authorizedLine(t, key.Public(), "")))
+	if len(sshPub) != 1 || sshPub[0].ID == pemKey.Value {
 		t.Fatalf("an authorized_keys line is known by its OpenSSH fingerprint: %+v vs %s", sshPub, pemKey.Value)
+	}
+	if got := New().Identifiers(pemKey); !reflect.DeepEqual(got, []string{pemKey.Value, sshPub[0].ID}) {
+		t.Fatalf("a PEM key is known by both forms of its public half: %v", got)
 	}
 }
 
@@ -122,6 +127,29 @@ func TestIdentifiersAdjacentAndClassify(t *testing.T) {
 	}
 	if got := p.Identifiers(detect.Token{Kind: "github-pat", Value: "x"}); got != nil {
 		t.Fatalf("foreign kind %v", got)
+	}
+	// An unencrypted key is known by both forms of its public half, its
+	// name first; material whose public half cannot be read only by its
+	// name (a nil want).
+	ed, ec := ed25519Key(t), ecdsaKey(t)
+	for name, c := range map[string]struct {
+		block string
+		want  []string
+	}{
+		"openssh":         {openssh(t, ed, "", ""), []string{fingerprint(t, ed.Public()), spki(t, ed.Public())}},
+		"pkcs8":           {pkcs8(t, ec), []string{spki(t, ec.Public()), fingerprint(t, ec.Public())}},
+		"sec1":            {sec1(t, ec), []string{spki(t, ec.Public()), fingerprint(t, ec.Public())}},
+		"openssh, locked": {openssh(t, ed, "", "hunter2"), nil},
+		"pkcs8, locked":   {pkcs8Encrypted(t), nil},
+		"cosign":          {cosignKey(t), nil},
+	} {
+		tok := one(t, c.block)
+		if c.want == nil {
+			c.want = []string{tok.Value}
+		}
+		if got := p.Identifiers(tok); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: identifiers %v, want %v", name, got, c.want)
+		}
 	}
 	pubSighting := detect.Sighting{ID: "abcd", Detail: "public key (ECDSA P-256)"}
 	if got := p.Adjacent(KindCosign, pubSighting); !reflect.DeepEqual(got, []string{"abcd"}) {
