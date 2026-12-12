@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 
@@ -30,6 +31,15 @@ func (p *Provider) Committers(ctx context.Context, logins []string) map[string]s
 		}
 	}
 	return out
+}
+
+// NeedsCommitters implements detect.CommitterCorrelator: a published SSH
+// key can only name a key whose public half is known, and is only asked
+// about for an SSH key or a PEM key that a match would make one (see
+// Classify). An encrypted PEM key and a cosign key, named by the hash of
+// their block, cause no request.
+func (*Provider) NeedsCommitters(tok detect.Token) bool {
+	return (tok.Kind == KindSSH || tok.Kind == KindTLS) && !strings.HasPrefix(tok.Value, "sha256:")
 }
 
 // loginOf returns the login that published a key with this identifier,

@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -281,6 +282,54 @@ func TestNoreplyLoginsAndCommitters(t *testing.T) {
 	}
 	if got := committers(many, nil); len(got) != maxLogins {
 		t.Fatalf("%d logins, want the cap %d", len(got), maxLogins)
+	}
+}
+
+// TestRepoLooksUpCommittersOnlyForSSHKeys holds the scan to what the
+// report promises leaves the machine: the committers' .keys files are
+// fetched for a repository holding a key a published SSH key could name,
+// an SSH key or an unencrypted PEM key, and never for one holding only
+// encrypted PEM keys and cosign keys, whose public half is unknown.
+func TestRepoLooksUpCommittersOnlyForSSHKeys(t *testing.T) {
+	ctx := context.Background()
+	sealed := make([]byte, 64)
+	_, err := rand.Read(sealed)
+	must(t, err)
+	encryptedPKCS8 := string(pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: sealed}))
+	for _, c := range []struct {
+		name               string
+		files              map[string]string
+		findings, requests int
+	}{
+		{"encrypted PEM and cosign keys", map[string]string{"backup.pem": encryptedPKCS8, "signing/cosign.key": cosignPEM(t)}, 2, 0},
+		{"unencrypted PEM key", map[string]string{"tls/server.key": pkcs8PEM(t, genECDSA(t))}, 1, 2},
+		{"encrypted SSH key", map[string]string{"backup.key": opensshPEM(t, genEd25519(t), "", "hunter2")}, 1, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			git(t, dir, "init", "-q", "-b", "main")
+			for name, content := range c.files {
+				must(t, os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755))
+				write(t, filepath.Join(dir, name), content)
+			}
+			git(t, dir, "add", ".")
+			git(t, dir, "commit", "-q", "-m", "add keys", "--author=Octo Cat <12345+octocat@users.noreply.github.com>")
+			repo, err := gitrepo.Open(ctx, dir)
+			must(t, err)
+			var requests atomic.Int32
+			keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				http.NotFound(w, r)
+			}))
+			t.Cleanup(keys.Close)
+			provider := privatekey.New()
+			provider.KeysURL, provider.Client, provider.MetaURL = keys.URL+"/", keys.Client(), ""
+			res, err := scanRepo(ctx, "fixture", repo, Remote{Contributors: []string{"octocat", "hubot"}}, Options{Workers: 1, Providers: detect.NewRegistry(provider)})
+			must(t, err)
+			if len(res.Findings) != c.findings || int(requests.Load()) != c.requests {
+				t.Fatalf("%d findings and %d .keys requests, want %d and %d: %+v", len(res.Findings), requests.Load(), c.findings, c.requests, res.Findings)
+			}
+		})
 	}
 }
 

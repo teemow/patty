@@ -89,12 +89,17 @@ func Sightings(ids []string) []Sighting {
 // hosting service publishes about them: the SSH keys of a GitHub account.
 type CommitterCorrelator interface {
 	Correlator
+	// NeedsCommitters reports whether what the hosting service publishes
+	// could name this credential, so that Committers is asked only for a
+	// repository holding one it could: an SSH key, not an encrypted
+	// signing key.
+	NeedsCommitters(tok Token) bool
 	// Committers is handed the distinct GitHub logins of a repository's
 	// authors and contributors and returns, per identifier (in the form
 	// Identifiers reports them), what a match means: "matches octocat's
 	// GitHub SSH key". It may fetch public data and is called once per
 	// repository, after the scan, only when the repository holds a
-	// credential of this provider.
+	// credential NeedsCommitters accepts.
 	Committers(ctx context.Context, logins []string) map[string]string
 }
 
