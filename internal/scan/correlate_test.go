@@ -44,7 +44,7 @@ func identityFile(id *age.X25519Identity) string {
 
 func newIdentity(t *testing.T) *age.X25519Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // a legacy X25519 identity is the case under test
 	must(t, err)
 	return id
 }

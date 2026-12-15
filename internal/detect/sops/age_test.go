@@ -15,7 +15,7 @@ var find = New().Find
 // committed to this repository.
 func identity(t *testing.T) *age.X25519Identity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // a legacy X25519 identity is the case under test
 	if err != nil {
 		t.Fatal(err)
 	}
