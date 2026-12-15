@@ -295,10 +295,14 @@ func spkiHash(spki []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// blockPrefix starts the name of encrypted material whose public half
+// cannot be read: no published or sighted public key can name such a key.
+const blockPrefix = "sha256:"
+
 // blockHash names encrypted material whose public half cannot be read.
 func blockHash(block []byte) string {
 	sum := sha256.Sum256(block)
-	return "sha256:" + hex.EncodeToString(sum[:])
+	return blockPrefix + hex.EncodeToString(sum[:])
 }
 
 // serviceAccountKey reports whether the block at start is the private_key

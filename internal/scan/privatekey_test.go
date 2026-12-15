@@ -285,12 +285,12 @@ func TestNoreplyLoginsAndCommitters(t *testing.T) {
 	}
 }
 
-// TestRepoLooksUpCommittersOnlyForSSHKeys holds the scan to what the
+// TestRepoLooksUpCommittersOnlyForKeysTheyCouldName holds the scan to what the
 // report promises leaves the machine: the committers' .keys files are
 // fetched for a repository holding a key a published SSH key could name,
 // an SSH key or an unencrypted PEM key, and never for one holding only
 // encrypted PEM keys and cosign keys, whose public half is unknown.
-func TestRepoLooksUpCommittersOnlyForSSHKeys(t *testing.T) {
+func TestRepoLooksUpCommittersOnlyForKeysTheyCouldName(t *testing.T) {
 	ctx := context.Background()
 	sealed := make([]byte, 64)
 	_, err := rand.Read(sealed)

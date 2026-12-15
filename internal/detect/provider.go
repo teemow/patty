@@ -90,9 +90,9 @@ func Sightings(ids []string) []Sighting {
 type CommitterCorrelator interface {
 	Correlator
 	// NeedsCommitters reports whether what the hosting service publishes
-	// could name this credential, so that Committers is asked only for a
-	// repository holding one it could: an SSH key, not an encrypted
-	// signing key.
+	// could name this credential, an SSH key but not an encrypted signing
+	// key, so that Committers is asked only for a repository holding such
+	// a credential.
 	NeedsCommitters(tok Token) bool
 	// Committers is handed the distinct GitHub logins of a repository's
 	// authors and contributors and returns, per identifier (in the form

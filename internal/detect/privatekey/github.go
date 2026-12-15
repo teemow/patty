@@ -39,7 +39,7 @@ func (p *Provider) Committers(ctx context.Context, logins []string) map[string]s
 // Classify). An encrypted PEM key and a cosign key, named by the hash of
 // their block, cause no request.
 func (*Provider) NeedsCommitters(tok detect.Token) bool {
-	return (tok.Kind == KindSSH || tok.Kind == KindTLS) && !strings.HasPrefix(tok.Value, "sha256:")
+	return (tok.Kind == KindSSH || tok.Kind == KindTLS) && !strings.HasPrefix(tok.Value, blockPrefix)
 }
 
 // loginOf returns the login that published a key with this identifier,

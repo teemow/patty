@@ -92,7 +92,7 @@ func (*Provider) Adjacent(kind detect.Kind, s detect.Sighting) []string {
 // in the OpenSSH form; a key whose public half could not be read stays
 // what its label made it.
 func (*Provider) Classify(tok detect.Token, paths []string, matched []string) detect.Kind {
-	if tok.Kind != KindTLS || strings.HasPrefix(tok.Value, "sha256:") {
+	if tok.Kind != KindTLS || strings.HasPrefix(tok.Value, blockPrefix) {
 		return ""
 	}
 	for _, id := range matched {
