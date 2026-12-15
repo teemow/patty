@@ -67,7 +67,7 @@ func TestFindPEMKeys(t *testing.T) {
 		switch {
 		case c.value != "" && tok.Value != c.value:
 			t.Errorf("%s: value %s, want %s", c.name, tok.Value, c.value)
-		case c.value == "" && !strings.HasPrefix(tok.Value, "sha256:"):
+		case c.value == "" && !strings.HasPrefix(tok.Value, blockPrefix):
 			t.Errorf("%s: encrypted material is named by its block hash, got %s", c.name, tok.Value)
 		}
 		if (tok.Secret != "") == c.encrypted {

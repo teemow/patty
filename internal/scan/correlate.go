@@ -63,7 +63,7 @@ func correlate(ctx context.Context, registry *detect.Registry, findings map[stri
 			}
 		}
 		var matched []string
-		if cc, ok := provider.(detect.CommitterCorrelator); ok && len(logins) > 0 {
+		if cc, ok := provider.(detect.CommitterCorrelator); ok && len(logins) > 0 && cc.NeedsCommitters(tok) {
 			if matches[cc] == nil {
 				matches[cc] = cc.Committers(ctx, logins)
 			}
