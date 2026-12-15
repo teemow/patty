@@ -341,7 +341,7 @@ func git(t *testing.T, dir string, args ...string) {
 // identity, generated at runtime, next to a .sops.yaml and an encrypted file
 // naming its recipient, and checks the report end to end.
 func TestTextShowsWhatAnIdentityDecrypts(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // a legacy X25519 identity is the case under test
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -290,11 +290,11 @@ func TestRemoveMirrorStopsAtCacheRoot(t *testing.T) {
 // marker, the file is encrypted to someone else.
 func sopsFixture(t *testing.T) (dir string, id *age.X25519Identity) {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateX25519Identity() //nolint:staticcheck // a legacy X25519 identity is the case under test
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := age.GenerateX25519Identity()
+	other, err := age.GenerateX25519Identity() //nolint:staticcheck // a legacy X25519 identity is the case under test
 	if err != nil {
 		t.Fatal(err)
 	}

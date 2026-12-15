@@ -42,7 +42,7 @@ var (
 			}
 			return id.Recipient().String(), nil
 		},
-		parseRecipient: func(s string) error { _, err := age.ParseX25519Recipient(s); return err },
+		parseRecipient: func(s string) error { _, err := age.ParseX25519Recipient(s); return err }, //nolint:staticcheck // legacy X25519 recipients are still in the wild and have to be named
 	}
 	hybridAge = ageFormat{
 		identityPrefix:  "AGE-SECRET-KEY-PQ-1",

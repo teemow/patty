@@ -48,13 +48,32 @@ func (*Provider) Observe(content []byte) []detect.Sighting {
 	return seen
 }
 
-// Identifiers implements detect.Correlator: a key is known by its name.
+// Identifiers implements detect.Correlator: a key is known by its name
+// and, when it is unencrypted, by both fingerprint forms of its public
+// half, read back from the key material. So a PEM key, named by its
+// SubjectPublicKeyInfo hash, also meets the authorized_keys line and the
+// GitHub account that name it in the OpenSSH form, and an OpenSSH key
+// the PUBLIC KEY block `ssh-keygen -e -m PKCS8` writes for it.
 func (*Provider) Identifiers(tok detect.Token) []string {
 	switch tok.Kind {
 	case KindSSH, KindTLS, KindCosign:
-		return []string{tok.Value}
+	default:
+		return nil
 	}
-	return nil
+	ids := []string{tok.Value}
+	if tok.Secret == "" {
+		return ids
+	}
+	signer, err := ssh.ParsePrivateKey([]byte(tok.Secret))
+	if err != nil {
+		return ids
+	}
+	for _, id := range Identifiers(signer.PublicKey()) {
+		if id != tok.Value {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // Adjacent implements detect.ProximityCorrelator: a cosign key says
@@ -69,8 +88,9 @@ func (*Provider) Adjacent(kind detect.Kind, s detect.Sighting) []string {
 
 // Classify implements detect.PathClassifier: a PEM key is an SSH key when
 // it lives where SSH keys live (id_*, a .ssh directory) or when an SSH
-// public key, in a file or on a GitHub account, names it; a key whose
-// public half could not be read stays what its label made it.
+// public key, in a file or on a GitHub account, names it, which it does
+// in the OpenSSH form; a key whose public half could not be read stays
+// what its label made it.
 func (*Provider) Classify(tok detect.Token, paths []string, matched []string) detect.Kind {
 	if tok.Kind != KindTLS || strings.HasPrefix(tok.Value, "sha256:") {
 		return ""
@@ -156,10 +176,11 @@ func byteAt(content []byte, i int) byte {
 }
 
 // pemBlocks appends the public key of every PUBLIC KEY and CERTIFICATE
-// block in content, under the SubjectPublicKeyInfo hash a TLS key is
-// named by. A PUBLIC KEY block also gets the OpenSSH fingerprint form, so
-// that a `.pub` written by openssl names an SSH key too; a certificate
-// does not, a certificate is never an SSH key.
+// block in content, under the SubjectPublicKeyInfo hash a PEM key is
+// named by. An SSH key is known by that form too (see Identifiers), so a
+// `.pub` written by openssl names it; the OpenSSH form is left to SSH
+// public key lines, because it is what makes a PEM key an SSH key (see
+// Classify), and neither a certificate nor a PUBLIC KEY block does.
 func pemBlocks(seen []detect.Sighting, content []byte) []detect.Sighting {
 	pinned := ""
 	pinnedKnown := false
