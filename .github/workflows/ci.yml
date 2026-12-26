@@ -5,11 +5,11 @@ on:
     branches: [main]
 jobs:
   ci:
-    uses: teemow/github-workflows/.github/workflows/ci-go.yml@main
+    uses: teemow/github-workflows/.github/workflows/ci-go.yml@a29d3989ac48692582b3eadb3a24c59f210b0f19 # main
     with:
       runs-on: ubuntu-latest
   gitleaks:
-    uses: teemow/github-workflows/.github/workflows/gitleaks.yml@main
+    uses: teemow/github-workflows/.github/workflows/gitleaks.yml@a29d3989ac48692582b3eadb3a24c59f210b0f19 # main
     with:
       runs-on: ubuntu-latest
     permissions:
@@ -23,8 +23,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
