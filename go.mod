@@ -9,7 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/service/iam v1.72.3
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3
-	github.com/aws/smithy-go v1.32.0
+	github.com/aws/smithy-go v1.32.1
 	github.com/creativeprojects/go-selfupdate v1.7.2
 	github.com/giantswarm/selfupdate-cosign v0.3.31
 	github.com/google/go-github/v93 v93.0.0
