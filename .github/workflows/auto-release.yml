@@ -5,14 +5,14 @@ on:
   workflow_dispatch: # republish a release whose assets never landed
 jobs:
   release:
-    uses: teemow/github-workflows/.github/workflows/auto-release.yml@main
+    uses: teemow/github-workflows/.github/workflows/auto-release.yml@dc6a1f260d7a0ea9b7c343abfdca28872e708fd0 # main
     permissions:
       contents: write
       pull-requests: read
   goreleaser:
     needs: release
     if: needs.release.outputs.tag != ''
-    uses: teemow/github-workflows/.github/workflows/release-go.yml@main
+    uses: teemow/github-workflows/.github/workflows/release-go.yml@dc6a1f260d7a0ea9b7c343abfdca28872e708fd0 # main
     with:
       tag: ${{ needs.release.outputs.tag }}
     permissions:
